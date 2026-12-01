@@ -14,6 +14,7 @@ class ImagePlayer:
         self._startTime = 0
         self._bgimage = bgimage
         self._isPaused = False
+        self._paused_at = None
 
     def _load_config(self, config):
         self._extensions = config.get('image_player', 'extensions') \
@@ -34,6 +35,11 @@ class ImagePlayer:
 
     def play(self, image, loop=None, **kwargs):
         """Display the provided image file."""
+        self._isPaused = False
+        self._paused_at = None
+        if not os.path.isfile(image.target):
+            self._loop = 0
+            raise FileNotFoundError(image.target)
         if loop is None:
             self._loop = image.repeats
         else:
@@ -80,6 +86,13 @@ class ImagePlayer:
         self._startTime = monotonic()
 
     def pause(self):
+        if self._loop == 0:
+            return
+        if self._isPaused:
+            self._startTime += monotonic() - self._paused_at
+            self._paused_at = None
+        else:
+            self._paused_at = monotonic()
         self._isPaused = not self._isPaused
     
     def sendKey(self, key: str):
@@ -87,6 +100,8 @@ class ImagePlayer:
 
     def is_playing(self):
         """Here we need to compare for how long the image was displayed"""
+        if self._loop == 0:
+            return False
         if self._loop <= -1 or self._isPaused: #loop one image = play forever
             return True
         
@@ -100,7 +115,9 @@ class ImagePlayer:
     def stop(self, block_timeout_sec=0):
         """Stop the image display."""
         self._blank_screen()
-        self._startTime = self._startTime-self._duration*self._loop
+        self._loop = 0
+        self._isPaused = False
+        self._paused_at = None
 
     def _blank_screen(self, flip=True):
         """Render a blank screen filled with the background color and optional the background image."""

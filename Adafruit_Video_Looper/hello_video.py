@@ -1,9 +1,7 @@
 # Copyright 2015 Adafruit Industries.
 # Author: Tony DiCola
 # License: GNU GPLv2, see LICENSE.txt
-import os
 import subprocess
-import time
 
 
 class HelloVideoPlayer:
@@ -40,7 +38,7 @@ class HelloVideoPlayer:
         args.append(movie.target)       # Add movie file path.
         # Run hello_video process and direct standard output to /dev/null.
         self._process = subprocess.Popen(args,
-                                         stdout=open(os.devnull, 'wb'),
+                                         stdout=subprocess.DEVNULL,
                                          close_fds=True)
     def pause(self):
         #todo add pause to HelloVideoPlayer
@@ -57,27 +55,20 @@ class HelloVideoPlayer:
         return self._process.returncode is None
 
     def stop(self, block_timeout_sec=0):
-        """Stop the video player.  block_timeout_sec is how many seconds to
-        block waiting for the player to stop before moving on.
-        """
-        # Stop the player if it's running.
-        if self._process is not None and self._process.returncode is None:
-            # process.kill() doesn't seem to work reliably if USB drive is
-            # removed, instead just run a kill -9 on it.
-            self._process.terminate()
+        process = self._process
+        if process is None:
+            return
+        if process.poll() is None:
             try:
-                self._process.wait(timeout=1)
-            except Exception:
-                self._process.kill()
-        # If a blocking timeout was specified, wait up to that amount of time
-        # for the process to stop.
-        start = time.time()
-        while self._process is not None and self._process.returncode is None:
-            if (time.time() - start) >= block_timeout_sec:
-                break
-            time.sleep(0.02)  # TABARC: avoid spin-loop on small boards
-        # Let the process be garbage collected.
-        self._process = None
+                process.terminate()
+                process.wait(timeout=max(0.1, block_timeout_sec))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=3)
+            except ProcessLookupError:
+                pass
+        if self._process is process:
+            self._process = None
 
     @staticmethod
     def can_loop_count():

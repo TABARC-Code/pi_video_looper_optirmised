@@ -60,11 +60,16 @@ class VideoLooper:
         self._is_random = self._config.getboolean('video_looper', 'is_random')
         self._one_shot_playback = self._config.getboolean('video_looper', 'one_shot_playback')
         self._play_on_startup = self._config.getboolean('video_looper', 'play_on_startup')
-        self._resume_playlist = self._config.getboolean('video_looper', 'resume_playlist')
+        self._read_only = self._config.getboolean('video_looper', 'read_only', fallback=False)
+        self._alive_file = self._config.get('video_looper', 'alive_file', fallback='').strip()
+        self._alive_interval_sec = max(1, self._config.getint('video_looper', 'alive_interval_sec', fallback=10))
+        self._preflight_media = self._config.getboolean('video_looper', 'preflight_media', fallback=True)
+        self._resume_playlist = not self._read_only and self._config.getboolean('video_looper', 'resume_playlist')
+        self._warn_if_not_target_hardware()
         self._keyboard_control = self._config.getboolean('control', 'keyboard_control')
         self._keyboard_control_disabled_while_playback = self._config.getboolean('control', 'keyboard_control_disabled_while_playback')
         self._gpio_control_disabled_while_playback = self._config.getboolean('control', 'gpio_control_disabled_while_playback')
-        self._copyloader = self._config.getboolean('copymode', 'copyloader')
+        self._copyloader = not self._read_only and self._config.getboolean('copymode', 'copyloader')
         # Get seconds for countdown from config
         self._countdown_time = self._config.getint('video_looper', 'countdown_time')
         # Get seconds for waittime bewteen files from config
@@ -248,8 +253,8 @@ class VideoLooper:
 
             for x in os.listdir(path):
                 # Ignore hidden files (useful when file loaded on usb key from an OSX computer
-                if x[0] != '.' and re.search('\.({0})$'.format(self._extensions), x, flags=re.IGNORECASE):
-                    repeatsetting = re.search('_repeat_([0-9]*)x', x, flags=re.IGNORECASE)
+                if x[0] != '.' and os.path.isfile(os.path.join(path, x)) and re.search('\.({0})$'.format(self._extensions), x, flags=re.IGNORECASE):
+                    repeatsetting = re.search('_repeat_([0-9]+)x', x, flags=re.IGNORECASE)
                     if (repeatsetting is not None):
                         repeat = repeatsetting.group(1)
                     else:
@@ -447,7 +452,8 @@ class VideoLooper:
                     self.quit()
                 if event.key == pygame.K_k:
                     self._print("k was pressed. skipping...")
-                    self._playlist.seek(1)
+                    if self._playlist is not None:
+                        self._playlist.seek(1)
                     self._player.stop(3)
                     self._playbackStopped = False
                 if event.key == pygame.K_s:
@@ -467,7 +473,8 @@ class VideoLooper:
                     self.quit(True)
                 if event.key == pygame.K_b:
                     self._print("b was pressed. jumping back...")
-                    self._playlist.seek(-1)
+                    if self._playlist is not None:
+                        self._playlist.seek(-1)
                     self._player.stop(3)
                     self._playbackStopped = False
                 if event.key == pygame.K_o:
@@ -492,6 +499,8 @@ class VideoLooper:
         if action in ['K_ESCAPE', 'K_k', 'K_s', 'K_SPACE', 'K_p', 'K_b', 'K_o', 'K_i']:
             pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=getattr(pygame, action, None)))
         else:
+            if self._playlist is None:
+                return
             self._playlist.set_next(action)
             self._player.stop(3)
             self._playbackStopped = False
@@ -507,47 +516,47 @@ class VideoLooper:
 
         
 
-def _warn_if_not_target_hardware(self):
-    """Print a one-time warning if running on boards outside the target class.
+    def _warn_if_not_target_hardware(self):
+        """Print a one-time warning if running on boards outside the target class.
 
-    TABARC note:
-    - People will run this on Pi 4/5 anyway.
-    - It might work. It's just not what this project optimises for.
-    """
-    try:
-        with open('/proc/device-tree/model', 'r') as f:
-            model = f.read().strip('\x00').strip()
-    except Exception:
-        model = ''
-    if model and ('Raspberry Pi 4' in model or 'Raspberry Pi 5' in model):
-        self._print('warning: detected {0}. This repo targets Pi Zero/1/2/3 class hardware.'.format(model))
-
-
-def _touch_alive(self, now_ts: float) -> None:
-    if not self._alive_file:
-        return
-    try:
-        # Keep this cheap: a single overwrite of a tiny file.
-        with open(self._alive_file, 'w') as f:
-            f.write(str(int(now_ts)))
-    except Exception:
-        # If we can't write it, shrug and continue.
-        pass
+        TABARC note:
+        - People will run this on Pi 4/5 anyway.
+        - It might work. It's just not what this project optimises for.
+        """
+        try:
+            with open('/proc/device-tree/model', 'r') as f:
+                model = f.read().strip('\x00').strip()
+        except Exception:
+            model = ''
+        if model and ('Raspberry Pi 4' in model or 'Raspberry Pi 5' in model):
+            self._print('warning: detected {0}. This repo targets Pi Zero/1/2/3 class hardware.'.format(model))
 
 
-def _preflight_ok(self, path: str) -> bool:
-    if not self._preflight_media:
-        return True
-    try:
-        if not path or not os.path.exists(path):
+    def _touch_alive(self, now_ts: float) -> None:
+        if not self._alive_file:
+            return
+        try:
+            # Keep this cheap: a single overwrite of a tiny file.
+            with open(self._alive_file, 'w') as f:
+                f.write(str(int(now_ts)))
+        except Exception:
+            # If we can't write it, shrug and continue.
+            pass
+
+
+    def _preflight_ok(self, path: str) -> bool:
+        if not self._preflight_media:
+            return True
+        try:
+            if not path or not os.path.isfile(path):
+                return False
+            if os.path.getsize(path) <= 0:
+                return False
+            # Very cheap extension check. Not perfect, but catches obvious junk.
+            ext = os.path.splitext(path)[1].lower()
+            return ext.lstrip('.') in [x.lower().lstrip('.') for x in self._player.supported_extensions()]
+        except Exception:
             return False
-        if os.path.getsize(path) <= 0:
-            return False
-        # Very cheap extension check. Not perfect, but catches obvious junk.
-        ext = os.path.splitext(path)[1].lower()
-        return ext in ('.mp4', '.m4v', '.mov', '.avi', '.mkv', '.jpg', '.jpeg', '.png', '.gif')
-    except Exception:
-        return False
 
     def run(self):
         """Main program loop.  Will never return!"""
@@ -560,10 +569,15 @@ def _preflight_ok(self, path: str) -> bool:
         # TABARC: failure backoff + restart cooldown.
         failure_streak = 0
         restart_streak = 0
-        restart_window_start = time.time()
-        last_alive = 0.0
+        restart_window_start = time.monotonic()
+        last_alive = -float('inf')
         # Main loop to play videos in the playlist and listen for file changes.
         while self._running:
+            if self._alive_file:
+                now_ts = time.monotonic()
+                if now_ts - last_alive >= self._alive_interval_sec:
+                    self._touch_alive(time.time())
+                    last_alive = now_ts
             # Load and play a new movie if nothing is playing.
             if not self._player.is_playing() and not self._playbackStopped:
                 if movie is not None: #just to avoid errors
@@ -598,22 +612,23 @@ def _preflight_ok(self, path: str) -> bool:
 
                     #special one-shot playback condition
                     if self._one_shot_playback:
-                        self._playbackStopped = True
-                        player_loop = None
+                        player_loop = 0
                         
                     # Start playing the first available movie.
                     self._print('Playing movie: {0} {1}'.format(movie, infotext))
                     # todo: maybe clear screen to black so that background (image/color) is not visible for videos with a resolution that is < screen resolution
                     # Preflight: skip obvious junk quickly.
-                    if not self._preflight_ok(movie):
-                        self._print('skipping invalid media: 0'.format(movie))
+                    if not self._preflight_ok(movie.target):
+                        self._print('skipping invalid media: {0}'.format(movie))
+                        movie.clear_playcount()
                         movie = self._playlist.get_next(self._is_random, self._resume_playlist)
+                        if self._reader.is_changed():
+                            self._playlist = self._build_playlist()
+                            movie = self._playlist.get_next(self._is_random, self._resume_playlist)
+                        time.sleep(0.25)
                         continue
 
-                    now_ts = time.time()
-                    if now_ts - last_alive >= max(1, self._alive_interval_sec):
-                        self._touch_alive(now_ts)
-                        last_alive = now_ts
+                    now_ts = time.monotonic()
 
                     # Watchdog-ish behaviour: if playback keeps failing/stopping too quickly,
                     # apply a cooldown so we don't thrash the filesystem and decoder.
@@ -624,17 +639,19 @@ def _preflight_ok(self, path: str) -> bool:
                     if restart_streak >= 20:
                         self._print('too many restarts in a minute; cooling down for 30s')
                         time.sleep(30)
-                        restart_window_start = time.time()
+                        restart_window_start = time.monotonic()
                         restart_streak = 0
 
                     try:
                         self._player.play(movie, loop=player_loop, vol = self._sound_vol)
                         failure_streak = 0
+                        if self._one_shot_playback:
+                            self._playbackStopped = True
                     except Exception as e:
                         failure_streak += 1
-                        self._print('playback start failed: 0'.format(e))
+                        self._print('playback start failed: {0}'.format(e))
                         backoff = min(5.0, 0.25 * (2 ** min(failure_streak, 5)))
-                        self._print('backing off for 0.00s (failure streak: 1)'.format(backoff, failure_streak))
+                        self._print('backing off for {0:.2f}s (failure streak: {1})'.format(backoff, failure_streak))
                         time.sleep(backoff)
                         movie = self._playlist.get_next(self._is_random, self._resume_playlist)
                         continue
@@ -683,7 +700,7 @@ def _preflight_ok(self, path: str) -> bool:
         if self._player is not None:
             self._player.stop()
 
-        if self._pinMap:
+        if getattr(self, '_pinMap', None):
             GPIO.cleanup()
 
 

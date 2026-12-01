@@ -11,8 +11,11 @@ def build_playlist_m3u(playlist_path: str):
 
     title = None
 
-    with open(playlist_path) as f:
+    with open(playlist_path, encoding='utf-8-sig') as f:
         for line in f:
+            line = line.strip()
+            if not line:
+                continue
             if line.startswith('#'):
                 if line.startswith('#EXTINF'):
                     matches = re.match(r'^#\w+:\d+(?:\s*\w+\=\".*\")*,(.*)$', line)

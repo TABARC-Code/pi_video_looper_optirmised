@@ -116,7 +116,6 @@ If that means fewer features, so be it.
 These are ideas, not promises:
 - backend abstraction so `omxplayer` stays the default for tiny boards, with room for `mpv` later
 - fully deterministic state file locations, no relative paths, no surprises
-- PID-based player control to avoid broad `pkill` patterns
 
 All of these come with trade-offs. None of them are required for the core job.
 
@@ -145,4 +144,4 @@ It’s a specialised repo for a niche physical-build use case, built from known,
 
 TABARC-Code  
 Project URI: https://github.com/TABARC-Code/  
-Version: 1.1.0.4
+Version: 1.1.0.5

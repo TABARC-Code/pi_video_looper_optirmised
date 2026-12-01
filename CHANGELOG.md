@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.0.5
+- fixing my mistakes.
+
 ## 1.1.0.1
 - Read-only mode forces directory reader (no USB mount/copy readers).
 - Heartbeat file now updates during playback, not just between files.

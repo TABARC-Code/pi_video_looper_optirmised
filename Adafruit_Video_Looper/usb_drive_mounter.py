@@ -9,7 +9,6 @@
 # License: GNU GPLv2, see LICENSE.txt
 import glob
 import os
-import shutil
 import subprocess
 import time
 
@@ -23,7 +22,10 @@ def _safe_under_root(root: str, path: str) -> bool:
     try:
         root_abs = os.path.abspath(root)
         path_abs = os.path.abspath(path)
-        return path_abs.startswith(root_abs.rstrip(os.sep) + os.sep)
+        return (os.path.dirname(path_abs) == os.path.dirname(root_abs)
+                and path_abs.startswith(root_abs)
+                and path_abs[len(root_abs):].isdigit()
+                and not os.path.islink(path_abs))
     except Exception:
         return False
 
@@ -46,9 +48,14 @@ class USBDriveMounter:
     def remove_all(self):
         """Unmount and remove mount points for all mounted drives."""
         for path in glob.glob(self._root + '*'):
-            subprocess.call(['umount', '-l', path])
-            if _safe_under_root(self._root, path):
-                shutil.rmtree(path, ignore_errors=True)
+            if not _safe_under_root(self._root, path):
+                continue
+            if os.path.ismount(path) and subprocess.call(['umount', path]) != 0:
+                continue
+            try:
+                os.rmdir(path)
+            except OSError:
+                pass
 
     def mount_all(self):
         """Mount all attached USB drives.  Readonly is a boolean that specifies
@@ -61,8 +68,12 @@ class USBDriveMounter:
         # Mount each drive under the mount root.
         for i, node in enumerate(nodes):
             path = self._root + str(i)
+            if not _safe_under_root(self._root, path) or os.path.ismount(path):
+                continue
             os.makedirs(path, exist_ok=True)
-            args = ['mount']
+            if os.listdir(path):
+                continue
+            args = ['mount', '-o', 'nosuid,nodev,noexec']
             if self._readonly:
                 args.append('-r')
             args.extend([node, path])
@@ -88,7 +99,7 @@ class USBDriveMounter:
         # Look for a drive change.
         device = self._monitor.poll(0)
         # If a USB drive changed (added/remove) remount all drives.
-        if device is not None and device['ID_BUS'] == 'usb':
+        if device is not None and device.get('ID_BUS') == 'usb':
             return True
         # Else nothing changed.
         return False

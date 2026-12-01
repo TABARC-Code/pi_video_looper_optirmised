@@ -33,7 +33,10 @@ class DirectoryReader:
         return 'No files found in {0}'.format(self._path)
 
     def count_files(self):
-        return len(os.listdir(self._path))
+        try:
+            return len(os.listdir(self._path))
+        except OSError:
+            return 0
 
 
 def create_file_reader(config, screen):

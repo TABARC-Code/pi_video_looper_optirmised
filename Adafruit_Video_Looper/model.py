@@ -24,15 +24,13 @@ def _resume_state_path() -> str:
     if xdg:
         candidates.append(os.path.join(xdg, 'pi-model-looper'))
     candidates.append('/var/lib/pi-model-looper')
-    candidates.append(tempfile.gettempdir())
+    candidates.append(os.path.join(tempfile.gettempdir(), 'pi-model-looper-' + str(os.getuid())))
 
     for base in candidates:
         try:
             os.makedirs(base, exist_ok=True)
-            path = os.path.join(base, 'playlist_index.txt')
-            with open(path, 'a'):
-                pass
-            return path
+            if os.access(base, os.W_OK):
+                return os.path.join(base, 'playlist_index.txt')
         except Exception:
             continue
 
@@ -70,7 +68,7 @@ class Movie:
         self.target = target
         self.filename = basename(target)
         self.title = title
-        self.repeats = int(repeats)
+        self.repeats = max(1, int(repeats))
         self.playcount = 0
 
     def was_played(self):
@@ -123,7 +121,12 @@ class Playlist:
         if self._next is not None:
             next=self._next
             self._next = None # reset next
-            self._index=self._movies.index(next)
+            self._index = self._movies.index(next)
+            if resume:
+                try:
+                    _atomic_write_text(_resume_state_path(), str(self._index))
+                except OSError:
+                    pass
             return next
         
         # Start Random movie
@@ -139,8 +142,7 @@ class Playlist:
                         path_to_read = legacy_path if (not os.path.exists(state_path)) and os.path.exists(legacy_path) else state_path
                         with open(path_to_read, 'r') as f:
                             self._index = int(f.read())
-                    except FileNotFoundError:
-
+                    except (OSError, ValueError):
                         self._index = 0
                 else:
                     self._index = 0
@@ -148,36 +150,44 @@ class Playlist:
                 self._index += 1
                 
             # Wrap around to the start after finishing.
-            if self._index >= self.length():
+            if not 0 <= self._index < self.length():
                 self._index = 0
 
         if resume:
-            with open(_resume_state_path(), 'w') as f:
-                f.write(str(self._index))
+            try:
+                _atomic_write_text(_resume_state_path(), str(self._index))
+            except OSError:
+                pass
 
         return self._movies[self._index]
     
     # sets next by filename or Movie object or index
     def set_next(self, thing: Union[Movie, str, int]):
-        if isinstance(thing, Movie):
-            if (thing in self._movies):
-                self._next(thing)
+        if not self._movies:
+            return
+        target = None
+        if isinstance(thing, Movie) and thing in self._movies:
+            target = self._movies[self._movies.index(thing)]
         elif isinstance(thing, str):
             if thing in self._movies:
-                self._next = self._movies[self._movies.index(thing)]
-            elif thing[0:1] in ("+","-"):
-                self._next = self._movies[(self._index+int(thing))%self.length()]
-        elif isinstance(thing, int):
-            if thing >= 0 and thing <= self.length():
-                self._next = self._movies[thing]
-        else:
-            self._next = None
+                target = self._movies[self._movies.index(thing)]
+            elif thing.startswith(('+', '-')):
+                try:
+                    target = self._movies[((self._index or 0) + int(thing)) % self.length()]
+                except ValueError:
+                    return
+        elif isinstance(thing, int) and 0 <= thing < self.length():
+            target = self._movies[thing]
+        if target is None:
+            return
+        self._next = target
         self.clear_all_playcounts()
-        self._movies[self._index].finish_playing() #set the current to max playcount so it will not get played again
-       
-    # sets next relative to current index
-    def seek(self, amount:int):
-        self.set_next((self._index+amount)%self.length())
+        if self._index is not None:
+            self._movies[self._index].finish_playing()
+
+    def seek(self, amount: int):
+        if self._movies:
+            self.set_next(((self._index or 0) + amount) % self.length())
 
     def length(self):
         """Return the number of movies in the playlist."""

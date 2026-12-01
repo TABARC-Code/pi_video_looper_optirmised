@@ -8,3 +8,6 @@
 **/.claude/session-env/
 **/.claude/history.jsonl
 **/.claude/settings.local.json
+
+__pycache__/
+*.py[cod]
